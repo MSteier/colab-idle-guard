@@ -1,5 +1,11 @@
 # Changelog
 
+## [Chrome extension 0.1.2] - 2026-12-28
+### Fixed
+- Automatic release stopped at Colab's new "Disconnect and delete runtime"
+  confirmation box. The extension now finds its "Yes" button, and closes the
+  box with "ok" if the scripted click has no effect.
+
 ## [0.1.2] - 2026-11-15
 ### Changed
 - The app now accepts the Chrome Web Store extension ID

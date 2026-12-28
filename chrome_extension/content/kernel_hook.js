@@ -31,6 +31,13 @@
     framesUndecoded: 0,
   };
 
+  // Fallback for the release box when a scripted click on "Yes" does nothing.
+  // content.js sends this only to the "Disconnect and delete runtime" dialog.
+  document.addEventListener("colab-idle-guard:confirm", (event) => {
+    const dialog = event.composedPath()[0];
+    if (dialog && typeof dialog.close === "function") dialog.close("ok");
+  }, true);
+
   // --- Jupyter message decoding ------------------------------------------------
 
   const decoder = new TextDecoder();

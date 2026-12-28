@@ -155,12 +155,64 @@
   const RELEASE = Object.freeze({
     menuButton: "#runtime-menu-button",
     menuItem: '.goog-menuitem[command="powerwash-current-vm"]',
-    dialog: "mwc-dialog",
+    // 2026-12-28: the confirmation box changed (same title, "Cancel" / "Yes").
+    // Accept old and new dialog elements; the exact title is still required.
+    dialog: 'mwc-dialog, md-dialog, colab-dialog, dialog, [role="dialog"], [role="alertdialog"]',
     dialogTitle: "Disconnect and delete runtime",
-    confirmButton: '[dialogaction="ok"]',
+    // Yes is <md-filled-button value="ok" form="yes-no-dialog-form-N">.
+    confirmButton: '[dialogaction="ok"], md-filled-button[value="ok"]',
+    anyButton: 'button, md-text-button, md-filled-button, md-filled-tonal-button, mwc-button, paper-button, [role="button"]',
+    confirmLabel: "Yes",
   });
 
-  const api = { PROBE_VERSION, VALIDATED, DOM, RELEASE, domProvider, domRuntime, kernelProvider, combine, probe, notebookId };
+  /** querySelectorAll that also looks inside shadow roots. */
+  function deepQuery(root, selector, found = []) {
+    if (root.shadowRoot) deepQuery(root.shadowRoot, selector, found);
+    for (const el of root.querySelectorAll("*")) {
+      if (el.matches(selector)) found.push(el);
+      if (el.shadowRoot) deepQuery(el.shadowRoot, selector, found);
+    }
+    return found;
+  }
+
+  function deepText(node) {
+    let text = node.shadowRoot ? deepText(node.shadowRoot) : "";
+    for (const child of node.childNodes) {
+      if (child.nodeType === 3) text += child.textContent;
+      else if (child.nodeType === 1 && child.tagName !== "STYLE") text += deepText(child);
+    }
+    return text;
+  }
+
+  /** The dialog around an element, looking outward through shadow roots. */
+  function enclosingDialog(el) {
+    for (let n = el.parentNode || el.host; n; n = n.parentNode || n.host) {
+      if (n.nodeType === 1 && n.matches(RELEASE.dialog)) return n;
+    }
+    return null;
+  }
+
+  /** True if this dialog, or the *-dialog component wrapping it, has the release title. */
+  function isReleaseDialog(dialog) {
+    if (deepText(dialog).includes(RELEASE.dialogTitle)) return true;
+    const host = dialog.getRootNode().host;
+    return Boolean(host && host.tagName.includes("DIALOG") && deepText(host).includes(RELEASE.dialogTitle));
+  }
+
+  /** The confirm button of an open release dialog, or null. Never any other dialog's. */
+  function findConfirmButton(doc) {
+    const buttons = deepQuery(doc, `${RELEASE.confirmButton}, ${RELEASE.anyButton}`);
+    for (const b of buttons) {
+      if (!b.matches(RELEASE.confirmButton) && deepText(b).trim() !== RELEASE.confirmLabel) continue;
+      const d = enclosingDialog(b);
+      if (!d) continue;
+      const open = d.open || d.hasAttribute("open") || d.getClientRects().length > 0;
+      if (open && isReleaseDialog(d)) return b;
+    }
+    return null;
+  }
+
+  const api = { PROBE_VERSION, VALIDATED, DOM, RELEASE, findConfirmButton, enclosingDialog, domProvider, domRuntime, kernelProvider, combine, probe, notebookId };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.ColabIdleGuardProbe = api;
 })(typeof globalThis !== "undefined" ? globalThis : this);

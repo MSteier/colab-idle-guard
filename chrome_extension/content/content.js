@@ -103,6 +103,7 @@
     if (message && message.type === "release_runtime") {
       releaseRuntime(message.payload || {})
         .catch((e) => ({ ok: false, detail: `release error: ${e && e.message}` }))
+        .then((r) => (console.info("[Colab Idle Guard 0.1.2] release result:", r.detail), r))
         .then(sendResponse);
       return true;
     }
@@ -136,20 +137,22 @@
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", keyCode: 27, bubbles: true }));
   }
 
-  function openReleaseDialog() {
-    return [...document.querySelectorAll(Probe.RELEASE.dialog)].find((d) => {
-      const open = d.open || d.hasAttribute("open");
-      const text = `${d.textContent} ${d.shadowRoot ? d.shadowRoot.textContent : ""}`;
-      return open && text.includes(Probe.RELEASE.dialogTitle);
-    });
-  }
-
   /** Never release unless this page itself shows a connected runtime with no work. */
   function safeToRelease() {
     const r = Probe.probe(document, kernelSnapshot);
     if (r.execution !== "idle") return `execution is ${r.execution}`;
     if (r.runtime !== "connected") return `runtime is ${r.runtime}`;
     return null;
+  }
+
+  /** What the page shows, for a failed release. No notebook content. */
+  function describePage() {
+    const shadow = document.querySelector("colab-connect-button")?.shadowRoot;
+    const button = shadow?.querySelector("#connect");
+    const label = (button?.textContent || "").replace(/\s+/g, " ").trim().slice(0, 60);
+    const box = Probe.findConfirmButton(document) ? "still open" : "closed";
+    return `box ${box}; button "${label}"; tooltip "${button?.getAttribute("tooltiptext") || ""}"; ` +
+      `kernel sockets ${kernelSnapshot ? kernelSnapshot.openSockets : "unknown"}`;
   }
 
   async function releaseRuntime(payload) {
@@ -181,11 +184,30 @@
       return { ok: false, detail: `refused at final check: ${unsafe}` };
     }
     pointerClick(item);
-    const dialog = await waitFor(openReleaseDialog, 5000);
-    if (!dialog) return { ok: false, detail: "confirmation dialog did not appear" };
-    const confirm = dialog.querySelector(Probe.RELEASE.confirmButton);
-    if (!confirm) return { ok: false, detail: "confirmation button not found" };
-    confirm.click();
+    const confirm = await waitFor(() => Probe.findConfirmButton(document), 5000);
+    if (!confirm) return { ok: false, detail: "confirmation dialog or its button not found (Colab UI changed?)" };
+    // A cell may have started while the dialog was opening.
+    unsafe = safeToRelease();
+    if (unsafe) return { ok: false, detail: `refused at confirmation: ${unsafe}` };
+    console.info("[Colab Idle Guard 0.1.2] clicking Yes");
+    await sleep(700); // let the box finish opening
+    unsafe = safeToRelease();
+    if (unsafe) return { ok: false, detail: `refused at confirmation: ${unsafe}` };
+    (Probe.findConfirmButton(document) || confirm).click();
+    await sleep(2000);
+    const stuck = Probe.findConfirmButton(document);
+    if (stuck && !safeToRelease()) {
+      console.info("[Colab Idle Guard 0.1.2] box still open, clicking the inner button");
+      (stuck.shadowRoot?.querySelector("button") || stuck).click();
+      await sleep(1000);
+      const still = Probe.findConfirmButton(document);
+      if (still && !safeToRelease()) {
+        console.info("[Colab Idle Guard 0.1.2] still open, closing the box with 'ok'");
+        // md-dialog.close() only exists in the page's world; kernel_hook.js calls it.
+        Probe.enclosingDialog(still).dispatchEvent(
+          new CustomEvent("colab-idle-guard:confirm", { bubbles: true, composed: true }));
+      }
+    }
 
     // Success only once the page shows the runtime disconnected for 5 s in a row.
     let since = null;
@@ -204,7 +226,7 @@
       await sleep(500);
     }
     await report(true);
-    return { ok: false, detail: "runtime was not shown as disconnected after confirming" };
+    return { ok: false, detail: `runtime was not shown as disconnected after confirming (${describePage()})` };
   }
 
   addEventListener("hashchange", () => report(true));
